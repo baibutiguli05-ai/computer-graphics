@@ -6,13 +6,16 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <cstdio>
+#include <iostream>
 
 int gWidth = 800, gHeight = 600;
 
-bool gOrtho = false;
-bool gThreeCubes = true;
+bool gDepthTest = true;
+bool gCullFront = false;
+bool gZFightPair = false;
+bool gTinyNear = false;
 bool gWireframe = false;
-float gFov = 45.0f;
+bool gTitleDirty = true;
 
 void framebuffer_size_callback(GLFWwindow*, int width, int height) {
     gWidth = width;
@@ -23,19 +26,22 @@ void framebuffer_size_callback(GLFWwindow*, int width, int height) {
 void key_callback(GLFWwindow* window, int key, int, int action, int) {
     if (action != GLFW_PRESS) return;
     if (key == GLFW_KEY_ESCAPE) glfwSetWindowShouldClose(window, true);
-    if (key == GLFW_KEY_O) gOrtho = !gOrtho;
-    if (key == GLFW_KEY_1) gThreeCubes = false;
-    if (key == GLFW_KEY_3) gThreeCubes = true;
+    if (key == GLFW_KEY_D) {
+        gDepthTest = !gDepthTest;
+        if (gDepthTest) glEnable(GL_DEPTH_TEST);
+        else glDisable(GL_DEPTH_TEST);
+    }
+    if (key == GLFW_KEY_C) {
+        gCullFront = !gCullFront;
+        glCullFace(gCullFront ? GL_FRONT : GL_BACK);
+    }
+    if (key == GLFW_KEY_Z) gZFightPair = !gZFightPair;
+    if (key == GLFW_KEY_N) gTinyNear = !gTinyNear;
     if (key == GLFW_KEY_TAB) {
         gWireframe = !gWireframe;
         glPolygonMode(GL_FRONT_AND_BACK, gWireframe ? GL_LINE : GL_FILL);
     }
-}
-
-void scroll_callback(GLFWwindow*, double, double yoffset) {
-    gFov -= (float)yoffset * 2.0f;
-    if (gFov < 10.0f) gFov = 10.0f;
-    if (gFov > 90.0f) gFov = 90.0f;
+    gTitleDirty = true;
 }
 
 const char* vertexSrc = R"(#version 330 core
@@ -56,10 +62,11 @@ void main() {
 
 const char* fragmentSrc = R"(#version 330 core
 in vec3 vColor;
+uniform float uInvert;
 out vec4 FragColor;
 
 void main() {
-    FragColor = vec4(vColor, 1.0);
+    FragColor = vec4(mix(vColor, vec3(1.0) - vColor, uInvert), 1.0);
 }
 )";
 
@@ -104,11 +111,12 @@ int main() {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_DEPTH_BITS, 24);
 #ifdef __APPLE__
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
 
-    GLFWwindow* window = glfwCreateWindow(gWidth, gHeight, "Week 07 - MVP", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(gWidth, gHeight, "Week 08", nullptr, nullptr);
     if (!window) {
         std::fprintf(stderr, "Терезе ашылмады\n");
         glfwTerminate();
@@ -124,20 +132,24 @@ int main() {
 
     glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
     glfwSetKeyCallback(window, key_callback);
-    glfwSetScrollCallback(window, scroll_callback);
 
     glfwGetFramebufferSize(window, &gWidth, &gHeight);
     glViewport(0, 0, gWidth, gHeight);
 
+    int bits = 0;
+    glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_DEPTH,
+        GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE, &bits);
+    std::cout << "depth bits: " << bits << "\n";
+
     unsigned int program = createProgram();
 
     float vertices[] = {
-        -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
          0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
-         0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
-         0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
-        -0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
         -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
+        -0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
+        -0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
+         0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
+         0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
 
         -0.5f, -0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
          0.5f, -0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
@@ -146,19 +158,19 @@ int main() {
         -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
         -0.5f, -0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
 
-        -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
-        -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, 1.0f,
-        -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, 1.0f,
         -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, 1.0f,
         -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
         -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
+        -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
+        -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, 1.0f,
+        -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, 1.0f,
 
-         0.5f,  0.5f,  0.5f,  1.0f, 1.0f, 0.0f,
-         0.5f,  0.5f, -0.5f,  1.0f, 1.0f, 0.0f,
-         0.5f, -0.5f, -0.5f,  1.0f, 1.0f, 0.0f,
-         0.5f, -0.5f, -0.5f,  1.0f, 1.0f, 0.0f,
          0.5f, -0.5f,  0.5f,  1.0f, 1.0f, 0.0f,
+         0.5f, -0.5f, -0.5f,  1.0f, 1.0f, 0.0f,
+         0.5f,  0.5f, -0.5f,  1.0f, 1.0f, 0.0f,
+         0.5f,  0.5f, -0.5f,  1.0f, 1.0f, 0.0f,
          0.5f,  0.5f,  0.5f,  1.0f, 1.0f, 0.0f,
+         0.5f, -0.5f,  0.5f,  1.0f, 1.0f, 0.0f,
 
         -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 1.0f,
          0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 1.0f,
@@ -167,12 +179,12 @@ int main() {
         -0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 1.0f,
         -0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 1.0f,
 
-        -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,
-         0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,
-         0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f,
-         0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f,
         -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f,
+         0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f,
+         0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,
+         0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,
         -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 1.0f,
+        -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 1.0f,
     };
 
     unsigned int vao, vbo;
@@ -190,45 +202,49 @@ int main() {
 
     glBindVertexArray(0);
 
-    int locModel = glGetUniformLocation(program, "uModel");
-    int locView  = glGetUniformLocation(program, "uView");
-    int locProj  = glGetUniformLocation(program, "uProjection");
+    int locModel  = glGetUniformLocation(program, "uModel");
+    int locView   = glGetUniformLocation(program, "uView");
+    int locProj   = glGetUniformLocation(program, "uProjection");
+    int locInvert = glGetUniformLocation(program, "uInvert");
+
+    glEnable(GL_DEPTH_TEST);
+
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+    glFrontFace(GL_CCW);
 
     glm::vec3 positions[] = {
-        glm::vec3(-1.5f, 0.0f,  0.0f),
-        glm::vec3( 0.0f, 0.0f, -1.0f),
-        glm::vec3( 1.5f, 0.0f,  0.0f)
+        glm::vec3( 0.0f,  0.0f,  0.0f),
+        glm::vec3( 2.0f,  0.5f, -2.0f),
+        glm::vec3(-1.8f, -0.3f, -1.0f),
+        glm::vec3( 1.2f, -0.8f, -3.5f),
+        glm::vec3(-2.2f,  1.0f, -4.0f)
     };
-    float speeds[] = { 0.5f, 1.0f, 2.0f };
-
-    bool lastOrtho = !gOrtho, lastThree = !gThreeCubes;
 
     while (!glfwWindowShouldClose(window)) {
-        if (lastOrtho != gOrtho || lastThree != gThreeCubes) {
-            lastOrtho = gOrtho;
-            lastThree = gThreeCubes;
-            char title[128];
-            std::snprintf(title, sizeof(title), "Week 07 - %s, %s",
-                          gOrtho ? "ortho" : "perspective",
-                          gThreeCubes ? "3 cubes" : "1 cube");
+        if (gTitleDirty) {
+            gTitleDirty = false;
+            char title[160];
+            std::snprintf(title, sizeof(title),
+                          "Week 08 | depth: %s | cull: %s | z-fight pair: %s | near: %s",
+                          gDepthTest ? "on" : "off",
+                          gCullFront ? "FRONT" : "BACK",
+                          gZFightPair ? "on" : "off",
+                          gTinyNear ? "0.0001" : "0.1");
             glfwSetWindowTitle(window, title);
         }
 
         glClearColor(0.1f, 0.1f, 0.15f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         glUseProgram(program);
 
         if (gHeight == 0) gHeight = 1;
         float aspect = (float)gWidth / (float)gHeight;
+        float nearPlane = gTinyNear ? 0.0001f : 0.1f;
+        float farPlane  = gTinyNear ? 1000.0f : 100.0f;
 
-        glm::mat4 projection;
-        if (gOrtho) {
-            projection = glm::ortho(-aspect, aspect, -1.0f, 1.0f, 0.1f, 100.0f);
-        } else {
-            projection = glm::perspective(glm::radians(gFov), aspect, 0.1f, 100.0f);
-        }
-
+        glm::mat4 projection = glm::perspective(glm::radians(45.0f), aspect, nearPlane, farPlane);
         glm::mat4 view = glm::lookAt(glm::vec3(0.0f, 0.0f, 3.0f),
                                      glm::vec3(0.0f, 0.0f, 0.0f),
                                      glm::vec3(0.0f, 1.0f, 0.0f));
@@ -238,20 +254,24 @@ int main() {
 
         glBindVertexArray(vao);
 
-        float t = (float)glfwGetTime();
+        float angle = (float)glfwGetTime();
 
-        if (gThreeCubes) {
-            for (int i = 0; i < 3; i++) {
-                glm::mat4 model = glm::translate(glm::mat4(1.0f), positions[i]);
-                model = glm::rotate(model, t * speeds[i], glm::vec3(0.0f, 1.0f, 0.0f));
-                glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(model));
-                glDrawArrays(GL_TRIANGLES, 0, 36);
-            }
-        } else {
-            float angle = t;
-            glm::mat4 model = glm::rotate(glm::mat4(1.0f), angle, glm::vec3(0.0f, 1.0f, 0.0f));
+        for (int i = 0; i < 5; i++) {
+            glm::mat4 model = glm::mat4(1.0f);
+            model = glm::translate(model, positions[i]);
+            model = glm::rotate(model, angle * (0.5f + i * 0.3f), glm::vec3(0.3f, 1.0f, 0.0f));
+            glUniform1f(locInvert, 0.0f);
             glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(model));
             glDrawArrays(GL_TRIANGLES, 0, 36);
+
+            if (gZFightPair && i == 0) {
+                glm::mat4 twin = glm::mat4(1.0f);
+                twin = glm::translate(twin, positions[i] + glm::vec3(0.0f, 0.0f, 0.001f));
+                twin = glm::rotate(twin, angle * (0.5f + i * 0.3f), glm::vec3(0.3f, 1.0f, 0.0f));
+                glUniform1f(locInvert, 1.0f);
+                glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(twin));
+                glDrawArrays(GL_TRIANGLES, 0, 36);
+            }
         }
 
         glfwSwapBuffers(window);
