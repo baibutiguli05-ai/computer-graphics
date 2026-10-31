@@ -10,10 +10,11 @@
 
 int gWidth = 800, gHeight = 600;
 
-bool gDepthTest = true;
-bool gCullFront = false;
-bool gZFightPair = false;
-bool gTinyNear = false;
+glm::vec3 camPos   = glm::vec3(0.0f, 0.0f, 3.0f);
+glm::vec3 camFront = glm::vec3(0.0f, 0.0f, -1.0f);
+glm::vec3 camUp    = glm::vec3(0.0f, 1.0f, 0.0f);
+
+bool gOrbit = false;
 bool gWireframe = false;
 bool gTitleDirty = true;
 
@@ -26,22 +27,36 @@ void framebuffer_size_callback(GLFWwindow*, int width, int height) {
 void key_callback(GLFWwindow* window, int key, int, int action, int) {
     if (action != GLFW_PRESS) return;
     if (key == GLFW_KEY_ESCAPE) glfwSetWindowShouldClose(window, true);
-    if (key == GLFW_KEY_D) {
-        gDepthTest = !gDepthTest;
-        if (gDepthTest) glEnable(GL_DEPTH_TEST);
-        else glDisable(GL_DEPTH_TEST);
+    if (key == GLFW_KEY_O) {
+        gOrbit = !gOrbit;
+        gTitleDirty = true;
     }
-    if (key == GLFW_KEY_C) {
-        gCullFront = !gCullFront;
-        glCullFace(gCullFront ? GL_FRONT : GL_BACK);
-    }
-    if (key == GLFW_KEY_Z) gZFightPair = !gZFightPair;
-    if (key == GLFW_KEY_N) gTinyNear = !gTinyNear;
+    if (key == GLFW_KEY_R) camPos = glm::vec3(0.0f, 0.0f, 3.0f);
+    if (key == GLFW_KEY_P)
+        std::cout << camPos.x << ", " << camPos.y << ", " << camPos.z << "\n";
     if (key == GLFW_KEY_TAB) {
         gWireframe = !gWireframe;
         glPolygonMode(GL_FRONT_AND_BACK, gWireframe ? GL_LINE : GL_FILL);
     }
-    gTitleDirty = true;
+}
+
+void processInput(GLFWwindow* window, float dt) {
+    float speed = 2.5f * dt;
+    if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS) speed *= 2.0f;
+
+    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) camPos += speed * camFront;
+    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) camPos -= speed * camFront;
+    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
+        camPos -= glm::normalize(glm::cross(camFront, camUp)) * speed;
+    if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
+        camPos += glm::normalize(glm::cross(camFront, camUp)) * speed;
+
+    if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
+        camPos += speed * glm::vec3(0.0f, 1.0f, 0.0f);
+    if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
+        camPos -= speed * glm::vec3(0.0f, 1.0f, 0.0f);
+
+    if (glm::length(camPos) > 20.0f) camPos = glm::normalize(camPos) * 20.0f;
 }
 
 const char* vertexSrc = R"(#version 330 core
@@ -62,11 +77,10 @@ void main() {
 
 const char* fragmentSrc = R"(#version 330 core
 in vec3 vColor;
-uniform float uInvert;
 out vec4 FragColor;
 
 void main() {
-    FragColor = vec4(mix(vColor, vec3(1.0) - vColor, uInvert), 1.0);
+    FragColor = vec4(vColor, 1.0);
 }
 )";
 
@@ -116,7 +130,7 @@ int main() {
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
 
-    GLFWwindow* window = glfwCreateWindow(gWidth, gHeight, "Week 08", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(gWidth, gHeight, "Week 09", nullptr, nullptr);
     if (!window) {
         std::fprintf(stderr, "Терезе ашылмады\n");
         glfwTerminate();
@@ -135,11 +149,6 @@ int main() {
 
     glfwGetFramebufferSize(window, &gWidth, &gHeight);
     glViewport(0, 0, gWidth, gHeight);
-
-    int bits = 0;
-    glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_DEPTH,
-        GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE, &bits);
-    std::cout << "depth bits: " << bits << "\n";
 
     unsigned int program = createProgram();
 
@@ -202,10 +211,9 @@ int main() {
 
     glBindVertexArray(0);
 
-    int locModel  = glGetUniformLocation(program, "uModel");
-    int locView   = glGetUniformLocation(program, "uView");
-    int locProj   = glGetUniformLocation(program, "uProjection");
-    int locInvert = glGetUniformLocation(program, "uInvert");
+    int locModel = glGetUniformLocation(program, "uModel");
+    int locView  = glGetUniformLocation(program, "uView");
+    int locProj  = glGetUniformLocation(program, "uProjection");
 
     glEnable(GL_DEPTH_TEST);
 
@@ -221,17 +229,19 @@ int main() {
         glm::vec3(-2.2f,  1.0f, -4.0f)
     };
 
+    float lastTime = (float)glfwGetTime();
+
     while (!glfwWindowShouldClose(window)) {
+        float now = (float)glfwGetTime();
+        float dt = now - lastTime;
+        lastTime = now;
+
+        processInput(window, dt);
+
         if (gTitleDirty) {
             gTitleDirty = false;
-            char title[160];
-            std::snprintf(title, sizeof(title),
-                          "Week 08 | depth: %s | cull: %s | z-fight pair: %s | near: %s",
-                          gDepthTest ? "on" : "off",
-                          gCullFront ? "FRONT" : "BACK",
-                          gZFightPair ? "on" : "off",
-                          gTinyNear ? "0.0001" : "0.1");
-            glfwSetWindowTitle(window, title);
+            glfwSetWindowTitle(window, gOrbit ? "Week 09 | lookAt target: vec3(0) (orbit)"
+                                              : "Week 09 | lookAt target: camPos + camFront (fly)");
         }
 
         glClearColor(0.1f, 0.1f, 0.15f, 1.0f);
@@ -241,37 +251,24 @@ int main() {
 
         if (gHeight == 0) gHeight = 1;
         float aspect = (float)gWidth / (float)gHeight;
-        float nearPlane = gTinyNear ? 0.0001f : 0.1f;
-        float farPlane  = gTinyNear ? 1000.0f : 100.0f;
 
-        glm::mat4 projection = glm::perspective(glm::radians(45.0f), aspect, nearPlane, farPlane);
-        glm::mat4 view = glm::lookAt(glm::vec3(0.0f, 0.0f, 3.0f),
-                                     glm::vec3(0.0f, 0.0f, 0.0f),
-                                     glm::vec3(0.0f, 1.0f, 0.0f));
+        glm::mat4 projection = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
+
+        glm::mat4 view;
+        if (gOrbit) view = glm::lookAt(camPos, glm::vec3(0.0f), camUp);
+        else        view = glm::lookAt(camPos, camPos + camFront, camUp);
 
         glUniformMatrix4fv(locProj, 1, GL_FALSE, glm::value_ptr(projection));
         glUniformMatrix4fv(locView, 1, GL_FALSE, glm::value_ptr(view));
 
         glBindVertexArray(vao);
 
-        float angle = (float)glfwGetTime();
-
         for (int i = 0; i < 5; i++) {
             glm::mat4 model = glm::mat4(1.0f);
             model = glm::translate(model, positions[i]);
-            model = glm::rotate(model, angle * (0.5f + i * 0.3f), glm::vec3(0.3f, 1.0f, 0.0f));
-            glUniform1f(locInvert, 0.0f);
+            model = glm::rotate(model, now * (0.5f + i * 0.3f), glm::vec3(0.3f, 1.0f, 0.0f));
             glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(model));
             glDrawArrays(GL_TRIANGLES, 0, 36);
-
-            if (gZFightPair && i == 0) {
-                glm::mat4 twin = glm::mat4(1.0f);
-                twin = glm::translate(twin, positions[i] + glm::vec3(0.0f, 0.0f, 0.001f));
-                twin = glm::rotate(twin, angle * (0.5f + i * 0.3f), glm::vec3(0.3f, 1.0f, 0.0f));
-                glUniform1f(locInvert, 1.0f);
-                glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(twin));
-                glDrawArrays(GL_TRIANGLES, 0, 36);
-            }
         }
 
         glfwSwapBuffers(window);
