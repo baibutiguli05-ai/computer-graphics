@@ -5,6 +5,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
+#include <cmath>
 #include <cstdio>
 #include <iostream>
 
@@ -14,9 +15,28 @@ glm::vec3 camPos   = glm::vec3(0.0f, 0.0f, 3.0f);
 glm::vec3 camFront = glm::vec3(0.0f, 0.0f, -1.0f);
 glm::vec3 camUp    = glm::vec3(0.0f, 1.0f, 0.0f);
 
+float yaw   = -90.0f;
+float pitch =   0.0f;
+float lastX = 400.0f;
+float lastY = 300.0f;
+bool firstMouse = true;
+float fov = 45.0f;
+
+bool invertY = false;
+bool iPressedLast = false;
+bool pPressedLast = false;
+bool rPressedLast = false;
+
 bool gOrbit = false;
 bool gWireframe = false;
-bool gTitleDirty = true;
+
+void updateFront() {
+    glm::vec3 dir;
+    dir.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
+    dir.y = sin(glm::radians(pitch));
+    dir.z = sin(glm::radians(yaw)) * cos(glm::radians(pitch));
+    camFront = glm::normalize(dir);
+}
 
 void framebuffer_size_callback(GLFWwindow*, int width, int height) {
     gWidth = width;
@@ -24,39 +44,93 @@ void framebuffer_size_callback(GLFWwindow*, int width, int height) {
     glViewport(0, 0, width, height);
 }
 
+void mouse_callback(GLFWwindow* window, double xpos, double ypos) {
+    if (firstMouse) {
+        lastX = (float)xpos;
+        lastY = (float)ypos;
+        firstMouse = false;
+    }
+
+    float xoffset = (float)xpos - lastX;
+    float yoffset = lastY - (float)ypos;
+    if (invertY) yoffset = -yoffset;
+    lastX = (float)xpos;
+    lastY = (float)ypos;
+
+    const float sensitivity = 0.1f;
+    yaw   += xoffset * sensitivity;
+    pitch += yoffset * sensitivity;
+
+    if (pitch > 89.0f) pitch = 89.0f;
+    if (pitch < -89.0f) pitch = -89.0f;
+
+    if (yaw > 360.0f) yaw -= 360.0f;
+    if (yaw < -360.0f) yaw += 360.0f;
+
+    updateFront();
+}
+
+void scroll_callback(GLFWwindow* window, double xoffset, double yoffset) {
+    fov -= (float)yoffset;
+    if (fov < 1.0f) fov = 1.0f;
+    if (fov > 90.0f) fov = 90.0f;
+}
+
 void key_callback(GLFWwindow* window, int key, int, int action, int) {
     if (action != GLFW_PRESS) return;
     if (key == GLFW_KEY_ESCAPE) glfwSetWindowShouldClose(window, true);
-    if (key == GLFW_KEY_O) {
-        gOrbit = !gOrbit;
-        gTitleDirty = true;
-    }
-    if (key == GLFW_KEY_R) camPos = glm::vec3(0.0f, 0.0f, 3.0f);
-    if (key == GLFW_KEY_P)
-        std::cout << camPos.x << ", " << camPos.y << ", " << camPos.z << "\n";
+    if (key == GLFW_KEY_O) gOrbit = !gOrbit;
     if (key == GLFW_KEY_TAB) {
         gWireframe = !gWireframe;
         glPolygonMode(GL_FRONT_AND_BACK, gWireframe ? GL_LINE : GL_FILL);
     }
 }
 
-void processInput(GLFWwindow* window, float dt) {
-    float speed = 2.5f * dt;
-    if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS) speed *= 2.0f;
+void printState() {
+    std::printf("camPos   = (%.2f, %.2f, %.2f)\n", camPos.x, camPos.y, camPos.z);
+    std::printf("camFront = (%.2f, %.2f, %.2f)\n", camFront.x, camFront.y, camFront.z);
+    std::printf("yaw = %.1f   pitch = %.1f   fov = %.1f\n", yaw, pitch, fov);
+    std::cout << "length = " << glm::length(camFront) << std::endl;
+}
 
-    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) camPos += speed * camFront;
-    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) camPos -= speed * camFront;
+void resetCamera() {
+    camPos = glm::vec3(0.0f, 0.0f, 3.0f);
+    yaw = -90.0f;
+    pitch = 0.0f;
+    fov = 45.0f;
+    firstMouse = true;
+    updateFront();
+}
+
+void processInput(GLFWwindow* window, float dt) {
+    float camSpeed = 2.5f * dt;
+    if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS) camSpeed *= 2.0f;
+
+    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) camPos += camSpeed * camFront;
+    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) camPos -= camSpeed * camFront;
     if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
-        camPos -= glm::normalize(glm::cross(camFront, camUp)) * speed;
+        camPos -= glm::normalize(glm::cross(camFront, camUp)) * camSpeed;
     if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
-        camPos += glm::normalize(glm::cross(camFront, camUp)) * speed;
+        camPos += glm::normalize(glm::cross(camFront, camUp)) * camSpeed;
 
     if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
-        camPos += speed * glm::vec3(0.0f, 1.0f, 0.0f);
-    if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
-        camPos -= speed * glm::vec3(0.0f, 1.0f, 0.0f);
+        camPos += camSpeed * glm::vec3(0.0f, 1.0f, 0.0f);
+    if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS)
+        camPos -= camSpeed * glm::vec3(0.0f, 1.0f, 0.0f);
 
     if (glm::length(camPos) > 20.0f) camPos = glm::normalize(camPos) * 20.0f;
+
+    bool iNow = glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS;
+    if (iNow && !iPressedLast) invertY = !invertY;
+    iPressedLast = iNow;
+
+    bool pNow = glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
+    if (pNow && !pPressedLast) printState();
+    pPressedLast = pNow;
+
+    bool rNow = glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS;
+    if (rNow && !rPressedLast) resetCamera();
+    rPressedLast = rNow;
 }
 
 const char* vertexSrc = R"(#version 330 core
@@ -130,7 +204,7 @@ int main() {
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
 
-    GLFWwindow* window = glfwCreateWindow(gWidth, gHeight, "Week 09", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(gWidth, gHeight, "Week 10", nullptr, nullptr);
     if (!window) {
         std::fprintf(stderr, "Терезе ашылмады\n");
         glfwTerminate();
@@ -146,6 +220,10 @@ int main() {
 
     glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
     glfwSetKeyCallback(window, key_callback);
+
+    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    glfwSetCursorPosCallback(window, mouse_callback);
+    glfwSetScrollCallback(window, scroll_callback);
 
     glfwGetFramebufferSize(window, &gWidth, &gHeight);
     glViewport(0, 0, gWidth, gHeight);
@@ -238,11 +316,10 @@ int main() {
 
         processInput(window, dt);
 
-        if (gTitleDirty) {
-            gTitleDirty = false;
-            glfwSetWindowTitle(window, gOrbit ? "Week 09 | lookAt target: vec3(0) (orbit)"
-                                              : "Week 09 | lookAt target: camPos + camFront (fly)");
-        }
+        char buf[128];
+        snprintf(buf, sizeof(buf), "yaw=%.1f   pitch=%.1f   fov=%.1f%s%s",
+                 yaw, pitch, fov, invertY ? "   [invert Y]" : "", gOrbit ? "   [orbit]" : "");
+        glfwSetWindowTitle(window, buf);
 
         glClearColor(0.1f, 0.1f, 0.15f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -252,7 +329,7 @@ int main() {
         if (gHeight == 0) gHeight = 1;
         float aspect = (float)gWidth / (float)gHeight;
 
-        glm::mat4 projection = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
+        glm::mat4 projection = glm::perspective(glm::radians(fov), aspect, 0.1f, 100.0f);
 
         glm::mat4 view;
         if (gOrbit) view = glm::lookAt(camPos, glm::vec3(0.0f), camUp);
