@@ -34,62 +34,32 @@ bool invertY = false;
 bool iPressedLast = false;
 bool pPressedLast = false;
 bool rPressedLast = false;
+bool bPressedLast = false;
 
 bool gOrbit = false;
 bool gWireframe = false;
 
-unsigned int texture = 0;
-std::string texPath;
+float blend = 0.5f;
+int mode = 0;
+bool brokenUnits = false;
+bool wrongId = false;
+bool autoBlend = false;
+bool perFace = false;
+bool rotateDecal = false;
+bool idsDirty = true;
 
-GLint wrapMode = GL_REPEAT;
-bool magNearest = false;
-bool minMipmap = true;
-bool badMag = false;
-bool genMipmap = true;
-bool anisoOn = false;
-float maxAniso = 1.0f;
+const char* modeNames[] = {
+    "mix(a, b, blend)",
+    "a * b",
+    "a + b",
+    "clamp(a + b)",
+    "decal: mix(base, logo, logo.a)",
+    "mix(a, b, uv.y)",
+    "smoothstep(0.3, 0.7, uv.y)",
+    "3 textures"
+};
 
-float uvScale = 1.0f;
-bool tintOn = false;
-bool flowOn = false;
-bool floorOn = false;
-
-const char* wrapName(GLint m) {
-    switch (m) {
-        case GL_REPEAT: return "REPEAT";
-        case GL_MIRRORED_REPEAT: return "MIRRORED_REPEAT";
-        case GL_CLAMP_TO_EDGE: return "CLAMP_TO_EDGE";
-        case GL_CLAMP_TO_BORDER: return "CLAMP_TO_BORDER";
-    }
-    return "?";
-}
-
-void applyTextureParams() {
-    glBindTexture(GL_TEXTURE_2D, texture);
-
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapMode);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrapMode);
-    float border[] = { 1.0f, 0.0f, 0.0f, 1.0f };
-    glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
-
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-                    minMipmap ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
-
-    if (badMag) {
-        while (glGetError() != GL_NO_ERROR) {}
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        GLenum err = glGetError();
-        std::printf("MAG = GL_LINEAR_MIPMAP_LINEAR -> glGetError() = 0x%04X%s\n",
-                    err, err == GL_INVALID_ENUM ? " (GL_INVALID_ENUM)" : "");
-    } else {
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magNearest ? GL_NEAREST : GL_LINEAR);
-    }
-
-    if (GLAD_GL_EXT_texture_filter_anisotropic || GLAD_GL_ARB_texture_filter_anisotropic)
-        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, anisoOn ? maxAniso : 1.0f);
-}
-
-unsigned int loadTexture(const char* path, bool mipmap) {
+unsigned int loadTexture(const char* path) {
     unsigned int id;
     glGenTextures(1, &id);
     glBindTexture(GL_TEXTURE_2D, id);
@@ -107,7 +77,7 @@ unsigned int loadTexture(const char* path, bool mipmap) {
         GLenum fmt = (n == 4) ? GL_RGBA : GL_RGB;
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexImage2D(GL_TEXTURE_2D, 0, fmt, w, h, 0, fmt, GL_UNSIGNED_BYTE, data);
-        if (mipmap) glGenerateMipmap(GL_TEXTURE_2D);
+        glGenerateMipmap(GL_TEXTURE_2D);
         std::cout << path << " " << w << "x" << h
                   << " арна: " << n << std::endl;
     } else {
@@ -115,12 +85,6 @@ unsigned int loadTexture(const char* path, bool mipmap) {
     }
     stbi_image_free(data);
     return id;
-}
-
-void reloadTexture() {
-    glDeleteTextures(1, &texture);
-    texture = loadTexture(texPath.c_str(), genMipmap);
-    applyTextureParams();
 }
 
 void updateFront() {
@@ -177,35 +141,28 @@ void key_callback(GLFWwindow* window, int key, int, int action, int) {
         gWireframe = !gWireframe;
         glPolygonMode(GL_FRONT_AND_BACK, gWireframe ? GL_LINE : GL_FILL);
     }
-
-    bool texChanged = true;
-    if      (key == GLFW_KEY_1) wrapMode = GL_REPEAT;
-    else if (key == GLFW_KEY_2) wrapMode = GL_MIRRORED_REPEAT;
-    else if (key == GLFW_KEY_3) wrapMode = GL_CLAMP_TO_EDGE;
-    else if (key == GLFW_KEY_4) wrapMode = GL_CLAMP_TO_BORDER;
-    else if (key == GLFW_KEY_N) magNearest = !magNearest;
-    else if (key == GLFW_KEY_M) minMipmap = !minMipmap;
-    else if (key == GLFW_KEY_B) badMag = !badMag;
-    else if (key == GLFW_KEY_X) anisoOn = !anisoOn;
-    else texChanged = false;
-    if (texChanged) applyTextureParams();
-
-    if (key == GLFW_KEY_K) {
-        genMipmap = !genMipmap;
-        reloadTexture();
+    if (key >= GLFW_KEY_1 && key <= GLFW_KEY_8) mode = key - GLFW_KEY_1;
+    if (key == GLFW_KEY_U) {
+        brokenUnits = !brokenUnits;
+        for (int u = 1; u <= 2; u++) {
+            glActiveTexture(GL_TEXTURE0 + u);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+        glActiveTexture(GL_TEXTURE0);
     }
-    if (key == GLFW_KEY_T) tintOn = !tintOn;
-    if (key == GLFW_KEY_F) flowOn = !flowOn;
-    if (key == GLFW_KEY_L) floorOn = !floorOn;
+    if (key == GLFW_KEY_G) {
+        wrongId = !wrongId;
+        idsDirty = true;
+    }
+    if (key == GLFW_KEY_F) perFace = !perFace;
+    if (key == GLFW_KEY_L) rotateDecal = !rotateDecal;
 }
 
 void printState() {
     std::printf("camPos   = (%.2f, %.2f, %.2f)\n", camPos.x, camPos.y, camPos.z);
     std::printf("camFront = (%.2f, %.2f, %.2f)\n", camFront.x, camFront.y, camFront.z);
     std::printf("yaw = %.1f   pitch = %.1f   fov = %.1f\n", yaw, pitch, fov);
-    std::printf("wrap = %s   MAG = %s   MIN = %s   mipmaps = %s   uvScale = %.2f\n",
-                wrapName(wrapMode), badMag ? "LINEAR_MIPMAP_LINEAR (!)" : (magNearest ? "NEAREST" : "LINEAR"),
-                minMipmap ? "LINEAR_MIPMAP_LINEAR" : "LINEAR", genMipmap ? "on" : "off", uvScale);
+    std::printf("mode = %d (%s)   blend = %.2f\n", mode + 1, modeNames[mode], blend);
     std::cout << "length = " << glm::length(camFront) << std::endl;
 }
 
@@ -214,7 +171,6 @@ void resetCamera() {
     yaw = -90.0f;
     pitch = 0.0f;
     fov = 45.0f;
-    uvScale = 1.0f;
     firstMouse = true;
     updateFront();
 }
@@ -237,10 +193,21 @@ void processInput(GLFWwindow* window, float dt) {
 
     if (glm::length(camPos) > 20.0f) camPos = glm::normalize(camPos) * 20.0f;
 
-    if (glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS) uvScale += 2.0f * dt;
-    if (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS)  uvScale -= 2.0f * dt;
-    if (uvScale < 0.5f) uvScale = 0.5f;
-    if (uvScale > 8.0f) uvScale = 8.0f;
+    bool bNow = glfwGetKey(window, GLFW_KEY_B) == GLFW_PRESS;
+    if (bNow && !bPressedLast) autoBlend = !autoBlend;
+    bPressedLast = bNow;
+
+    if (autoBlend) {
+        blend = 0.5f + 0.5f * sin((float)glfwGetTime());
+    } else {
+        if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS)
+            blend += 0.5f * dt;
+        if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS)
+            blend -= 0.5f * dt;
+    }
+
+    if (blend > 1.0f) blend = 1.0f;
+    if (blend < 0.0f) blend = 0.0f;
 
     bool iNow = glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS;
     if (iNow && !iPressedLast) invertY = !invertY;
@@ -275,14 +242,47 @@ const char* fragmentSrc = R"(#version 330 core
 in vec2 vTexCoord;
 out vec4 FragColor;
 
-uniform sampler2D ourTexture;
-uniform float uvScale;
-uniform vec3 tint;
+uniform sampler2D texture1;
+uniform sampler2D texture2;
+uniform sampler2D texture3;
+uniform float blend;
+uniform int mode;
 uniform float time;
+uniform bool rotateDecal;
+
+vec2 decalUV() {
+    if (!rotateDecal) return vTexCoord;
+    vec2 c = vTexCoord - 0.5;
+    float s = sin(time), co = cos(time);
+    return vec2(c.x * co - c.y * s, c.x * s + c.y * co) + 0.5;
+}
 
 void main() {
-    vec2 uv = vTexCoord * uvScale + vec2(0.0, time * 0.1);
-    FragColor = texture(ourTexture, uv) * vec4(tint, 1.0);
+    vec4 a = texture(texture1, vTexCoord);
+    vec4 b = texture(texture2, vTexCoord);
+
+    if (mode == 0) {
+        FragColor = mix(a, b, blend);
+    } else if (mode == 1) {
+        FragColor = a * b;
+    } else if (mode == 2) {
+        FragColor = a + b;
+    } else if (mode == 3) {
+        FragColor = clamp(a + b, 0.0, 1.0);
+    } else if (mode == 4) {
+        vec4 base = a;
+        vec4 decal = texture(texture2, decalUV());
+        FragColor = mix(base, decal, decal.a);
+    } else if (mode == 5) {
+        FragColor = mix(a, b, vTexCoord.y);
+    } else if (mode == 6) {
+        float t = smoothstep(0.3, 0.7, vTexCoord.y);
+        FragColor = mix(a, b, t);
+    } else {
+        vec4 surface = mix(a, b, blend);
+        vec4 decal = texture(texture3, decalUV());
+        FragColor = mix(surface, decal, decal.a);
+    }
 }
 )";
 
@@ -319,7 +319,7 @@ unsigned int createProgram() {
     return prog;
 }
 
-int main(int argc, char** argv) {
+int main() {
     if (!glfwInit()) {
         std::fprintf(stderr, "GLFW іске қосылмады\n");
         return -1;
@@ -332,7 +332,7 @@ int main(int argc, char** argv) {
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
 
-    GLFWwindow* window = glfwCreateWindow(gWidth, gHeight, "Week 11", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(gWidth, gHeight, "Week 12", nullptr, nullptr);
     if (!window) {
         std::fprintf(stderr, "Терезе ашылмады\n");
         glfwTerminate();
@@ -356,7 +356,7 @@ int main(int argc, char** argv) {
     glfwGetFramebufferSize(window, &gWidth, &gHeight);
     glViewport(0, 0, gWidth, gHeight);
 
-    unsigned int program = createProgram();
+    unsigned int shader = createProgram();
 
     float vertices[] = {
          0.5f, -0.5f, -0.5f,  0.0f, 0.0f,
@@ -417,24 +417,36 @@ int main(int argc, char** argv) {
 
     glBindVertexArray(0);
 
-    if (GLAD_GL_EXT_texture_filter_anisotropic || GLAD_GL_ARB_texture_filter_anisotropic) {
-        glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &maxAniso);
-        std::cout << "max anisotropy: " << maxAniso << std::endl;
-    } else {
-        std::cout << "anisotropic filtering жоқ" << std::endl;
-    }
+    std::string p1 = std::string(ASSET_DIR) + "/container.png";
+    std::string p2 = std::string(ASSET_DIR) + "/pattern.png";
+    std::string p3 = std::string(ASSET_DIR) + "/logo.png";
 
-    texPath = std::string(ASSET_DIR) + "/" + (argc > 1 ? argv[1] : "container.png");
-    texture = loadTexture(texPath.c_str(), genMipmap);
-    applyTextureParams();
+    unsigned int tex1 = loadTexture(p1.c_str());
+    unsigned int tex2 = loadTexture(p2.c_str());
+    unsigned int tex3 = loadTexture(p3.c_str());
 
-    int locModel   = glGetUniformLocation(program, "model");
-    int locView    = glGetUniformLocation(program, "view");
-    int locProj    = glGetUniformLocation(program, "projection");
-    int locTex     = glGetUniformLocation(program, "ourTexture");
-    int locUvScale = glGetUniformLocation(program, "uvScale");
-    int locTint    = glGetUniformLocation(program, "tint");
-    int locTime    = glGetUniformLocation(program, "time");
+    glBindTexture(GL_TEXTURE_2D, tex3);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    float transparent[] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, transparent);
+
+    std::cout << "tex1 = " << tex1 << "      tex2 = " << tex2
+              << "      tex3 = " << tex3 << std::endl;
+
+    glUseProgram(shader);
+    glUniform1i(glGetUniformLocation(shader, "texture1"), 0);
+    glUniform1i(glGetUniformLocation(shader, "texture2"), 1);
+    glUniform1i(glGetUniformLocation(shader, "texture3"), 2);
+
+    int locModel  = glGetUniformLocation(shader, "model");
+    int locView   = glGetUniformLocation(shader, "view");
+    int locProj   = glGetUniformLocation(shader, "projection");
+    int locTex2   = glGetUniformLocation(shader, "texture2");
+    int blendLoc  = glGetUniformLocation(shader, "blend");
+    int locMode   = glGetUniformLocation(shader, "mode");
+    int locTime   = glGetUniformLocation(shader, "time");
+    int locRotate = glGetUniformLocation(shader, "rotateDecal");
 
     glEnable(GL_DEPTH_TEST);
 
@@ -443,19 +455,12 @@ int main(int argc, char** argv) {
     glFrontFace(GL_CCW);
 
     glm::vec3 cubePositions[] = {
-        glm::vec3( 0.0f,  0.0f,   0.0f),
-        glm::vec3( 2.0f,  0.5f,  -2.0f),
-        glm::vec3(-1.8f, -0.3f,  -1.0f),
-        glm::vec3( 1.2f, -0.8f,  -3.5f),
-        glm::vec3(-2.2f,  1.0f,  -4.0f),
-        glm::vec3(-6.0f,  0.0f, -40.0f),
-        glm::vec3(-3.0f,  2.0f, -42.0f),
-        glm::vec3( 0.0f, -1.0f, -38.0f),
-        glm::vec3( 3.0f,  1.0f, -41.0f),
-        glm::vec3( 6.0f, -2.0f, -39.0f),
-        glm::vec3( 0.0f,  3.0f, -44.0f)
+        glm::vec3( 0.0f,  0.0f,  0.0f),
+        glm::vec3( 2.0f,  0.5f, -2.0f),
+        glm::vec3(-1.8f, -0.3f, -1.0f),
+        glm::vec3( 1.2f, -0.8f, -3.5f),
+        glm::vec3(-2.2f,  1.0f, -4.0f)
     };
-    int cubeCount = sizeof(cubePositions) / sizeof(cubePositions[0]);
 
     float lastTime = (float)glfwGetTime();
 
@@ -467,25 +472,44 @@ int main(int argc, char** argv) {
         processInput(window, dt);
 
         char buf[256];
-        snprintf(buf, sizeof(buf), "fov=%.1f | %s | MAG %s | MIN %s%s | uv x%.2f%s%s%s",
-                 fov, wrapName(wrapMode),
-                 badMag ? "MIPMAP(!)" : (magNearest ? "NEAREST" : "LINEAR"),
-                 minMipmap ? "MIPMAP" : "LINEAR",
-                 genMipmap ? "" : " (no mipmaps)",
-                 uvScale,
-                 anisoOn ? " | aniso" : "",
-                 tintOn ? " | tint" : "",
-                 flowOn ? " | flow" : "");
+        snprintf(buf, sizeof(buf), "%d: %s | blend=%.2f%s%s%s%s%s",
+                 mode + 1, modeNames[mode], blend,
+                 autoBlend ? " | auto" : "",
+                 brokenUnits ? " | NO glActiveTexture" : "",
+                 wrongId ? " | texture2 = tex2 ID" : "",
+                 perFace ? " | per face" : "",
+                 rotateDecal ? " | rotate logo" : "");
         glfwSetWindowTitle(window, buf);
 
         glClearColor(0.1f, 0.1f, 0.15f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        glUseProgram(program);
-        glUniform1i(locTex, 0);
+        glUseProgram(shader);
 
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, texture);
+        if (idsDirty) {
+            idsDirty = false;
+            glUniform1i(locTex2, wrongId ? (int)tex2 : 1);
+        }
+
+        unsigned int second = (mode == 4) ? tex3 : tex2;
+
+        if (brokenUnits) {
+            glBindTexture(GL_TEXTURE_2D, tex1);
+            glBindTexture(GL_TEXTURE_2D, second);
+        } else {
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, tex1);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, second);
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, mode == 7 ? tex3 : 0);
+            glActiveTexture(GL_TEXTURE0);
+        }
+
+        glUniform1f(blendLoc, blend);
+        glUniform1i(locMode, mode);
+        glUniform1f(locTime, now);
+        glUniform1i(locRotate, rotateDecal ? 1 : 0);
 
         if (gHeight == 0) gHeight = 1;
         float aspect = (float)gWidth / (float)gHeight;
@@ -499,41 +523,34 @@ int main(int argc, char** argv) {
         glUniformMatrix4fv(locProj, 1, GL_FALSE, glm::value_ptr(projection));
         glUniformMatrix4fv(locView, 1, GL_FALSE, glm::value_ptr(view));
 
-        glm::vec3 tint(1.0f);
-        if (tintOn) tint = glm::vec3(0.6f + 0.4f * sin(now),
-                                     0.6f + 0.4f * sin(now + 2.094f),
-                                     0.6f + 0.4f * sin(now + 4.189f));
-        glUniform3fv(locTint, 1, glm::value_ptr(tint));
-        glUniform1f(locTime, flowOn ? now : 0.0f);
-
         glBindVertexArray(vao);
 
-        glUniform1f(locUvScale, uvScale);
-        for (int i = 0; i < cubeCount; i++) {
+        for (int i = 0; i < 5; i++) {
             glm::mat4 model = glm::mat4(1.0f);
             model = glm::translate(model, cubePositions[i]);
-            model = glm::rotate(model, now * (0.5f + (i % 5) * 0.3f), glm::vec3(0.3f, 1.0f, 0.0f));
+            model = glm::rotate(model, now * (0.5f + i * 0.3f), glm::vec3(0.3f, 1.0f, 0.0f));
             glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(model));
-            glDrawArrays(GL_TRIANGLES, 0, 36);
-        }
-
-        if (floorOn) {
-            glm::mat4 model = glm::mat4(1.0f);
-            model = glm::translate(model, glm::vec3(0.0f, -3.0f, -20.0f));
-            model = glm::scale(model, glm::vec3(40.0f, 0.1f, 80.0f));
-            glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(model));
-            glUniform1f(locUvScale, uvScale * 20.0f);
-            glDrawArrays(GL_TRIANGLES, 0, 36);
+            if (perFace) {
+                for (int f = 0; f < 6; ++f) {
+                    glUniform1f(blendLoc, f / 5.0f);
+                    glDrawArrays(GL_TRIANGLES, f * 6, 6);
+                }
+                glUniform1f(blendLoc, blend);
+            } else {
+                glDrawArrays(GL_TRIANGLES, 0, 36);
+            }
         }
 
         glfwSwapBuffers(window);
         glfwPollEvents();
     }
 
-    glDeleteTextures(1, &texture);
+    glDeleteTextures(1, &tex1);
+    glDeleteTextures(1, &tex2);
+    glDeleteTextures(1, &tex3);
     glDeleteVertexArrays(1, &vao);
     glDeleteBuffers(1, &vbo);
-    glDeleteProgram(program);
+    glDeleteProgram(shader);
     glfwTerminate();
     return 0;
 }
